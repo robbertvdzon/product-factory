@@ -182,6 +182,7 @@ De Epiccriticus controleert minimaal:
 - voldoende bewijs en zichtbare onzekerheid;
 - UX wanneer zichtbaar gedrag of interactie verandert;
 - testbare acceptatiecriteria;
+- als laatste criterium standaard 'In productie: …', ook als dat in acceptatie niet te testen is (de Tester meldt het als niet-getest, nooit als gat);
 - toegankelijkheid, privacy, veiligheid en onderhoudslast;
 - aannemelijke technische uitvoerbaarheid;
 - behapbaarheid voor Productplanning;

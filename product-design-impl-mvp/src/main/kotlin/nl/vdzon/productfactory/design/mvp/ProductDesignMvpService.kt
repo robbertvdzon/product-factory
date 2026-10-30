@@ -1204,6 +1204,7 @@ Zet daar geen endpoints, HTTP-codes, SQL, codefragmenten, bestandsnamen, klassen
 Bijvoorbeeld: 'Je kunt een eerdere vergadering openen en de bewaarde adviezen teruglezen', niet 'GET /api/meetings/{id} retourneert de opgeslagen rijen'.
 Acceptatiecriteria beschrijven in gewone taal wanneer het voor de gebruiker goed werkt, inclusief fouten, toegang en relevante meetbare grenzen.
 Maak criteria niet vager door technische taal weg te laten; behoud scope, uitzonderingen, aantallen en afgesproken grenzen.
+Elke epic krijgt standaard als laatste acceptatiecriterium dat het in productie werkt, beginnend met 'In productie:'. Beschrijf daarin in gewone taal wat een gebruiker in productie met de echte gegevens en koppelingen kan doen, inclusief benodigde productieconfiguratie en het aanzetten van onderdelen die in acceptatie al aan staan. Voeg dit criterium ook toe als het niet in acceptatie te testen is; laat het alleen weg als de epic aantoonbaar geen productiegedrag raakt, en zeg dat dan in de samenvatting.
 Bewaar noodzakelijke technische informatie voor de Planner en uitvoerende agents in solution, onder één laatste sectie met exact de kop:
 ## Technische uitwerking
 Gebruik binnen die sectie alleen subkoppen van niveau 3 of lager. Zet endpoints, code/SQL, datavelden, bronverwijzingen,
