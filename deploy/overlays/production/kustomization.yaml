@@ -14,9 +14,9 @@ patches:
 - path: pf_prod-retired-database.yaml
 - path: retired-backup-patch.yaml
 images:
-- digest: sha256:8e4b5a104782b6293e48b716d51fa0f6299e678f8e2870c6b6b87c5adfa74c6e
+- digest: sha256:77760f107910be308c583feeddb91acf5aa297dba023a0d6892fa453c04fd408
   name: ghcr.io/robbertvdzon/product-factory-backend
   newName: ghcr.io/robbertvdzon/product-factory-backend
-- digest: sha256:026773f21e71c2e19d33cce2215ae68189f85554d35a164daddd4231c2b0b0a7
+- digest: sha256:41920eca483cd23c109444400594548d361a2f78893f8d07f7226854d4975457
   name: ghcr.io/robbertvdzon/product-factory-frontend
   newName: ghcr.io/robbertvdzon/product-factory-frontend
