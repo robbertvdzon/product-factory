@@ -26,7 +26,7 @@ import java.time.Instant
 import java.util.UUID
 import javax.imageio.ImageIO
 
-@SpringBootTest(properties = ["PF_AUTH_REQUIRED=false", "PF_AGENT_RUNTIME_API_VERSION=v2", "PF_SOFTWARE_FACTORY_MODE=MOCKED", "PF_AI_ARTIFACT_STORAGE_PATH=\${java.io.tmpdir}/product-factory-ai-test"])
+@SpringBootTest(properties = ["PF_AUTH_REQUIRED=false", "PF_SOFTWARE_FACTORY_MODE=MOCKED", "PF_AI_ARTIFACT_STORAGE_PATH=\${java.io.tmpdir}/product-factory-ai-test"])
 @ActiveProfiles("test")
 @Import(ProductAdvisorIntegrationTest.Fakes::class)
 class AdvisorImagesIntegrationTest(

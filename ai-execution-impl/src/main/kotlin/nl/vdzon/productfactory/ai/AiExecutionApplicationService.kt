@@ -13,12 +13,10 @@ import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
-import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
-import java.util.Base64
 import java.util.HexFormat
 import java.util.UUID
 
@@ -33,12 +31,8 @@ class AiExecutionApplicationService(
     private val schemaValidator: AiJsonSchemaValidator,
     private val transactions: TransactionTemplate,
     @Value("\${PF_ENVIRONMENT:local}") environment: String,
-    @Value("\${PF_AGENT_RUNTIME_API_VERSION:v1}") apiVersion: String,
 ) : AiExecutionService, AiExecutionQueryService {
     private val environment = environment.lowercase()
-    private val apiVersion = apiVersion.lowercase().also {
-        require(it in setOf("v1", "v2")) { "PF_AGENT_RUNTIME_API_VERSION moet v1 of v2 zijn." }
-    }
     private val coordinatorId = "pf-${UUID.randomUUID()}"
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -61,7 +55,8 @@ class AiExecutionApplicationService(
                 "SELECT COUNT(*) FROM pf_ai_artifact WHERE id=? AND task_id=? AND logical_name=? AND mime_type=? AND artifact_status='READY'",
                 Long::class.java, artifactId, match.groupValues[1], reference.name, reference.mediaType,
             ) ?: 0
-            if (count == 0L && taskApiVersion(match.groupValues[1]) == "v1") return@forEach
+            // Resultaten van vóór de v2-migratie hebben geen duurzame kopie; hun verwijzing blijft ongemoeid.
+            if (count == 0L && isHistoricV1Task(match.groupValues[1])) return@forEach
             if (count != 1L) throw InvalidCommand("Gepubliceerd AI-artifact is niet duurzaam of wijkt af van het manifest.")
             val exists = jdbc.queryForObject(
                 """SELECT COUNT(*) FROM pf_ai_artifact_domain_reference
@@ -94,17 +89,6 @@ class AiExecutionApplicationService(
             selectedEnvironmentKeys(it, command.agentRole).filter { key -> executionCredentialAllowed(key, command) }
         }.orEmpty()
         val runtimeIdempotencyKey = "pf-${command.idempotencyKey}".take(160)
-        val runtimeRequest = RuntimeCreateJobRequest(
-            idempotencyKey = runtimeIdempotencyKey,
-            provider = legacyProvider(command.execution),
-            model = command.execution.model,
-            prompt = command.prompt,
-            responseSchema = mapper.readTree(command.responseSchema),
-            repositorySnapshot = command.repository?.let { RuntimeRepositorySnapshot(it.publicGitUrl, it.commitSha) },
-            environmentKeys = environmentKeys,
-            attachments = command.attachments.map { RuntimeAttachmentRequest(it.filename, it.mediaType, Base64.getEncoder().encodeToString(it.content)) },
-            executionTimeoutSeconds = command.executionTimeout.seconds.toInt(),
-        )
         val id = UUID.randomUUID().toString()
         val now = clock.instant()
         jdbc.update(
@@ -126,8 +110,7 @@ class AiExecutionApplicationService(
         )
         jdbc.update(
             "INSERT INTO pf_ai_runtime_outbox(task_id,runtime_idempotency_key,frozen_request_json,api_version,request_fingerprint,dispatch_state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-            id, runtimeIdempotencyKey, if (apiVersion == "v1") mapper.writeValueAsString(runtimeRequest) else null, apiVersion, fingerprint,
-            if (apiVersion == "v1") "REQUEST_FROZEN" else "PENDING_UPLOAD", now, now,
+            id, runtimeIdempotencyKey, null, "v2", fingerprint, "PENDING_UPLOAD", now, now,
         )
         return AiTaskId(id)
     }
@@ -140,7 +123,7 @@ class AiExecutionApplicationService(
         val now = clock.instant()
         jdbc.update("UPDATE pf_ai_task SET cancel_requested=TRUE,cancel_reason=?,updated_at=? WHERE id=?", reason.trim(), now, taskId.value)
         task.runtimeJobId?.let { runtimeId ->
-            runCatching { if (taskApiVersion(taskId.value) == "v2") runtime.cancelV2Job(runtimeId) else runtime.cancelJob(runtimeId) }
+            runCatching { runtime.cancelV2Job(runtimeId) }
                 .onSuccess { applyRuntimeStatus(taskId.value, it) }
         }
     }
@@ -153,8 +136,7 @@ class AiExecutionApplicationService(
             "UPDATE pf_environment_key_catalog SET available=FALSE,matching_online_workers=0,refreshed_at=? WHERE project_prefix=?",
             now, command.projectPrefix,
         )
-        val runtimeKeys = if (apiVersion == "v2") runtime.listV2EnvironmentKeys(command.projectPrefix) else runtime.listEnvironmentKeys(command.projectPrefix)
-        runtimeKeys.forEach { key ->
+        runtime.listV2EnvironmentKeys(command.projectPrefix).forEach { key ->
             val updated = jdbc.update(
                 "UPDATE pf_environment_key_catalog SET project_prefix=?,available=?,matching_online_workers=?,last_seen_at=?,refreshed_at=? WHERE name=?",
                 key.projectPrefix, key.available, key.matchingOnlineWorkers, key.lastSeenAt, now, key.name,
@@ -171,39 +153,18 @@ class AiExecutionApplicationService(
     override fun refreshExecutionCatalog(command: RefreshExecutionCatalogCommand): List<ExecutionCatalogEntry> {
         if (command.taskType != "STRUCTURED_GENERATION") throw InvalidCommand("Onbekend Runtime-tasktype.")
         val now = clock.instant()
-        if (apiVersion == "v2") {
-            jdbc.update("UPDATE pf_ai_model_catalog SET available=FALSE,matching_online_workers=0,refreshed_at=?", now)
-            runtime.listV2ExecutionOptions(command.taskType).forEach { entry ->
-                val selection = entry.execution
-                val updated = jdbc.update(
-                    "UPDATE pf_ai_model_catalog SET available=?,matching_online_workers=?,last_seen_at=?,refreshed_at=? WHERE vendor_id=? AND model=? AND execution_mode=?",
-                    entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now, selection.vendorId, selection.model, selection.mode,
-                )
-                if (updated == 0) jdbc.update(
-                    "INSERT INTO pf_ai_model_catalog(provider,vendor_id,model,execution_mode,available,matching_online_workers,last_seen_at,refreshed_at) VALUES (?,?,?,?,?,?,?,?)",
-                    legacyProvider(AiExecutionSelection(selection.vendorId, selection.model, AiExecutionMode.valueOf(selection.mode))), selection.vendorId, selection.model,
-                    selection.mode, entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now,
-                )
-            }
-            return getExecutionCatalog(command.taskType)
-        }
-        val selections = settings.getAiJobConfigurations().map { it.execution }.distinct()
-        selections.filter { it.mode != AiExecutionMode.MOCK }.forEach { selection ->
-            val provider = legacyProvider(selection)
-            jdbc.update(
-                "UPDATE pf_ai_model_catalog SET available=FALSE,matching_online_workers=0,refreshed_at=? WHERE vendor_id=? AND execution_mode=?",
-                now, selection.vendorId, selection.mode.name,
+        jdbc.update("UPDATE pf_ai_model_catalog SET available=FALSE,matching_online_workers=0,refreshed_at=?", now)
+        runtime.listV2ExecutionOptions(command.taskType).forEach { entry ->
+            val selection = entry.execution
+            val updated = jdbc.update(
+                "UPDATE pf_ai_model_catalog SET available=?,matching_online_workers=?,last_seen_at=?,refreshed_at=? WHERE vendor_id=? AND model=? AND execution_mode=?",
+                entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now, selection.vendorId, selection.model, selection.mode,
             )
-            runtime.listModels(provider).forEach { entry ->
-                val updated = jdbc.update(
-                    "UPDATE pf_ai_model_catalog SET available=?,matching_online_workers=?,last_seen_at=?,refreshed_at=? WHERE vendor_id=? AND model=? AND execution_mode=?",
-                    entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now, selection.vendorId, entry.model, selection.mode.name,
-                )
-                if (updated == 0) jdbc.update(
-                    "INSERT INTO pf_ai_model_catalog(provider,vendor_id,model,execution_mode,available,matching_online_workers,last_seen_at,refreshed_at) VALUES (?,?,?,?,?,?,?,?)",
-                    provider, selection.vendorId, entry.model, selection.mode.name, entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now,
-                )
-            }
+            if (updated == 0) jdbc.update(
+                "INSERT INTO pf_ai_model_catalog(provider,vendor_id,model,execution_mode,available,matching_online_workers,last_seen_at,refreshed_at) VALUES (?,?,?,?,?,?,?,?)",
+                legacyProvider(AiExecutionSelection(selection.vendorId, selection.model, AiExecutionMode.valueOf(selection.mode))), selection.vendorId, selection.model,
+                selection.mode, entry.available, entry.matchingOnlineWorkers, entry.lastSeenAt, now,
+            )
         }
         return getExecutionCatalog(command.taskType)
     }
@@ -373,26 +334,20 @@ class AiExecutionApplicationService(
     }
 
     override fun openAiTaskArtifact(taskId: AiTaskId, artifactId: String, offset: Long): AiArtifactContent {
-        val task = getAiTask(taskId)
+        getAiTask(taskId)
         val result = getAiTaskResult(taskId) ?: throw AggregateNotFound("AI-taak heeft geen resultaat.")
-        val artifact = result.artifacts.singleOrNull { it.uri.endsWith("/$artifactId") }
-            ?: throw AggregateNotFound("Artifact bestaat niet voor deze AI-taak.")
-        if (taskApiVersion(taskId.value) == "v2") {
-            return jdbc.query(
-                "SELECT filename,mime_type,size_bytes,sha256,storage_key FROM pf_ai_artifact WHERE id=? AND task_id=? AND artifact_status='READY'",
-                { rs, _ ->
-                    val size = rs.getLong("size_bytes")
-                    if (offset !in 0 until size) throw InvalidCommand("Artifactoffset valt buiten het bestand.")
-                    AiArtifactContent(
-                        rs.getString("filename"), rs.getString("mime_type"), size, rs.getString("sha256"), offset,
-                        artifactStore.open(rs.getString("storage_key"), offset),
-                    )
-                }, artifactId, taskId.value,
-            ).singleOrNull() ?: throw AggregateNotFound("Duurzaam artifact bestaat niet voor deze AI-taak.")
-        }
-        if (offset != 0L) throw InvalidCommand("Range-download is alleen beschikbaar voor duurzame artifacts.")
-        val content = runtime.downloadArtifact(task.runtimeJobId ?: throw AggregateNotFound("Runtimecorrelatie ontbreekt."), artifactId)
-        return AiArtifactContent(artifact.name, artifact.mediaType, content.size.toLong(), null, 0, ByteArrayInputStream(content))
+        if (result.artifacts.none { it.uri.endsWith("/$artifactId") }) throw AggregateNotFound("Artifact bestaat niet voor deze AI-taak.")
+        return jdbc.query(
+            "SELECT filename,mime_type,size_bytes,sha256,storage_key FROM pf_ai_artifact WHERE id=? AND task_id=? AND artifact_status='READY'",
+            { rs, _ ->
+                val size = rs.getLong("size_bytes")
+                if (offset !in 0 until size) throw InvalidCommand("Artifactoffset valt buiten het bestand.")
+                AiArtifactContent(
+                    rs.getString("filename"), rs.getString("mime_type"), size, rs.getString("sha256"), offset,
+                    artifactStore.open(rs.getString("storage_key"), offset),
+                )
+            }, artifactId, taskId.value,
+        ).singleOrNull() ?: throw AggregateNotFound("Duurzaam artifact bestaat niet voor deze AI-taak.")
     }
 
     @Transactional
@@ -429,12 +384,9 @@ class AiExecutionApplicationService(
                 cancelBeforeCreate(taskId)
                 return
             }
-            when (taskApiVersion(taskId)) {
-                "v2" -> dispatchV2(taskId)
-                else -> dispatchV1(taskId)
-            }
+            dispatchV2(taskId)
         } catch (error: RuntimeCallException) {
-            if (taskApiVersion(taskId) == "v2" && error.code == "INPUT_OBJECT_NOT_READY") {
+            if (error.code == "INPUT_OBJECT_NOT_READY") {
                 releaseFrozenV2Request(taskId)
             }
             val failedAt = clock.instant()
@@ -449,11 +401,6 @@ class AiExecutionApplicationService(
                 taskId, coordinatorId,
             )
         }
-    }
-
-    private fun dispatchV1(taskId: String) {
-        val json = frozenRequest(taskId) ?: throw RuntimeCallException("RUNTIME_REQUEST_MISSING", "De bevroren v1-aanvraag ontbreekt.")
-        acceptRuntimeJob(taskId, runtime.createJob(mapper.readValue(json, RuntimeCreateJobRequest::class.java)))
     }
 
     private fun dispatchV2(taskId: String) {
@@ -559,20 +506,19 @@ class AiExecutionApplicationService(
         val runtimeId = task.runtimeJobId ?: return
         var projectingResult = false
         try {
-            val v2 = taskApiVersion(taskId) == "v2"
-            if (task.cancelReason != null) if (v2) runtime.cancelV2Job(runtimeId) else runtime.cancelJob(runtimeId)
-            val view = if (v2) runtime.getV2Job(runtimeId) else runtime.getJob(runtimeId)
-            if (v2) storeRuntimeEvents(taskId, runtimeId)
+            if (task.cancelReason != null) runtime.cancelV2Job(runtimeId)
+            val view = runtime.getV2Job(runtimeId)
+            storeRuntimeEvents(taskId, runtimeId)
             when (view.status) {
                 "SUCCEEDED" -> {
                     projectingResult = true
                     markResultProjectionPending(taskId, view)
-                    if (v2) storeRuntimeV2Result(taskId, task, runtime.getV2Result(runtimeId)) else storeRuntimeResult(taskId, runtime.getResult(runtimeId))
+                    storeRuntimeV2Result(taskId, task, runtime.getV2Result(runtimeId))
                     applyRuntimeStatus(taskId, view)
                 }
                 "FAILED", "CANCELLED" -> {
                     applyRuntimeStatus(taskId, view)
-                    if (v2) storeRuntimeAttempts(taskId, task, runtimeId, runtime.getV2Attempts(runtimeId))
+                    storeRuntimeAttempts(taskId, task, runtimeId, runtime.getV2Attempts(runtimeId))
                     storeTerminalFailure(taskId, view)
                 }
                 else -> applyRuntimeStatus(taskId, view)
@@ -617,18 +563,6 @@ class AiExecutionApplicationService(
             """UPDATE pf_ai_task SET runtime_job_id=?,status=?,runtime_phase=?,runtime_attempt_count=?,safe_progress_percent=?,safe_progress=?,error_code=?,safe_error_message=?,updated_at=? WHERE id=?""".trimIndent(),
             view.id, status.name, view.phase.take(120), view.attemptCount, view.progressPercent, view.progressMessage?.take(1000),
             view.errorCode?.take(160), view.errorMessage?.take(1000), clock.instant(), taskId,
-        )
-    }
-
-    private fun storeRuntimeResult(taskId: String, result: RuntimeJobResult) {
-        val exists = jdbc.queryForObject("SELECT COUNT(*) FROM pf_ai_task_result WHERE task_id=?", Long::class.java, taskId) ?: 0
-        if (exists > 0) return
-        val artifacts = result.artifacts.map { artifact ->
-            ArtifactReference(artifact.filename, artifact.mimeType, "/api/ai/tasks/$taskId/artifacts/${artifact.id}")
-        }
-        jdbc.update(
-            "INSERT INTO pf_ai_task_result(task_id,status,response_json,artifacts_json,completed_at) VALUES (?,?,?,?,?)",
-            taskId, AiTaskResultStatus.SUCCEEDED.name, mapper.writeValueAsString(result.result), mapper.writeValueAsString(artifacts), result.completedAt,
         )
     }
 
@@ -896,9 +830,9 @@ class AiExecutionApplicationService(
         "SELECT frozen_request_json FROM pf_ai_runtime_outbox WHERE task_id=?", { rs, _ -> rs.getString(1) }, taskId,
     ).singleOrNull()
 
-    private fun taskApiVersion(taskId: String): String = jdbc.queryForObject(
-        "SELECT api_version FROM pf_ai_runtime_outbox WHERE task_id=?", String::class.java, taskId,
-    ) ?: "v1"
+    private fun isHistoricV1Task(taskId: String): Boolean = (jdbc.queryForObject(
+        "SELECT COUNT(*) FROM pf_ai_runtime_outbox WHERE task_id=? AND api_version='v1'", Long::class.java, taskId,
+    ) ?: 0) > 0
 
     private fun isCancelledBeforeCreate(taskId: String): Boolean = jdbc.queryForObject(
         "SELECT COUNT(*) FROM pf_ai_task WHERE id=? AND runtime_job_id IS NULL AND cancel_requested=TRUE", Long::class.java, taskId,

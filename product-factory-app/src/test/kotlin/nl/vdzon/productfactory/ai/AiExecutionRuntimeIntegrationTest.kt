@@ -27,7 +27,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-@SpringBootTest(properties = ["PF_AUTH_REQUIRED=false", "PF_AGENT_RUNTIME_API_VERSION=v2", "PF_AI_ARTIFACT_STORAGE_PATH=\${java.io.tmpdir}/product-factory-ai-test"])
+@SpringBootTest(properties = ["PF_AUTH_REQUIRED=false", "PF_AI_ARTIFACT_STORAGE_PATH=\${java.io.tmpdir}/product-factory-ai-test"])
 @ActiveProfiles("test")
 @Import(AiExecutionRuntimeIntegrationTest.RuntimeTestConfiguration::class)
 @Transactional
@@ -290,14 +290,36 @@ class AiExecutionRuntimeIntegrationTest @Autowired constructor(
     }
 }
 
+/**
+ * De domeinsuites bieden bewust onvolledige of afwijkende AI-resultaten aan om de eigen domeinvalidatie te
+ * toetsen. Zij schakelen daarom de lokale schemacontrole uit; [AiExecutionRuntimeIntegrationTest] toetst die
+ * controle zelf met de echte validator.
+ */
+fun domainFixtureSchemaValidator(): AiJsonSchemaValidator = object : AiJsonSchemaValidator() {
+    override fun isValid(schema: String, result: com.fasterxml.jackson.databind.JsonNode) = true
+}
+
+/** Wat een test van een ingediende job wil zien: de geüploade prompt naast de v2-aanvraag. */
+data class FakeSubmission(
+    val idempotencyKey: String,
+    val model: String,
+    val prompt: String,
+    val responseSchema: com.fasterxml.jackson.databind.JsonNode?,
+    val repositorySnapshot: RuntimeRepositorySnapshot?,
+    val environmentKeys: List<String>,
+    val attachments: List<RuntimeV2InputObjectRef>,
+)
+
+/** Outputartifact dat de nepruntime onder zijn logische naam met echte bytes en SHA-256 aanbiedt. */
+class FakeArtifact(val name: String, val mimeType: String, val bytes: ByteArray)
+
 class FakeRuntime : AgentRuntimeClient {
-    val requests = mutableListOf<RuntimeCreateJobRequest>()
+    val requests = mutableListOf<FakeSubmission>()
     val v2Requests = mutableListOf<RuntimeV2CreateJobRequest>()
     val jobs = linkedMapOf<String, RuntimeJobView>()
     val environmentKeys = mutableListOf<RuntimeEnvironmentKey>()
-    val models = mutableListOf<RuntimeModelView>()
     val results = mutableMapOf<String, com.fasterxml.jackson.databind.JsonNode>()
-    val resultArtifacts = mutableMapOf<String, List<RuntimeArtifactView>>()
+    val resultArtifacts = mutableMapOf<String, List<FakeArtifact>>()
     val artifactBytes = mutableMapOf<String, ByteArray>()
     val v2ResultArtifacts = mutableMapOf<String, List<RuntimeV2ArtifactView>>()
     val attempts = mutableMapOf<String, List<RuntimeAttemptView>>()
@@ -311,27 +333,6 @@ class FakeRuntime : AgentRuntimeClient {
     private var patchLost = false
     private var inputRejected = false
 
-    override fun createJob(request: RuntimeCreateJobRequest): RuntimeJobView {
-        requests += request
-        rejectNonPortableSchema(request.responseSchema)
-        val existing = jobs.values.singleOrNull { it.id == idFor(request.idempotencyKey) }
-        val job = existing ?: RuntimeJobView(idFor(request.idempotencyKey), "QUEUED", "QUEUED", 0, null, null, null, null, Instant.now(), Instant.now()).also { jobs[it.id] = it }
-        if (loseFirstCreateResponse && !lost) {
-            lost = true
-            throw RuntimeCallException("RUNTIME_SUBMISSION_FAILED", "Response verloren.", true)
-        }
-        return job
-    }
-
-    override fun getJob(jobId: String) = jobs.getValue(jobId)
-    override fun getResult(jobId: String) = RuntimeJobResult(
-        jobId, results[jobId] ?: com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("antwoord", "gereed"),
-        resultArtifacts[jobId] ?: if (results[jobId]?.has("outcome") == true) emptyList() else listOf(RuntimeArtifactView("artifact-1", jobId, "bewijs.txt", "text/plain", 6, "0".repeat(64), Instant.now())), Instant.now(),
-    )
-    override fun cancelJob(jobId: String): RuntimeJobView = jobs.getValue(jobId).copy(status = "CANCELLED", phase = "CANCELLED").also { jobs[jobId] = it }
-    override fun listEnvironmentKeys(projectPrefix: String) = environmentKeys.filter { it.projectPrefix == projectPrefix }
-    override fun listModels(provider: String?) = models.filter { provider == null || it.provider == provider }
-    override fun downloadArtifact(jobId: String, artifactId: String) = "bewijs".toByteArray()
     override fun copyV2Artifact(downloadUrl: String, offset: Long, expectedSize: Long, output: java.io.OutputStream): RuntimeArtifactCopyResult {
         if (artifactCopyFailuresRemaining > 0) {
             artifactCopyFailuresRemaining--
@@ -375,6 +376,14 @@ class FakeRuntime : AgentRuntimeClient {
 
     override fun createV2Job(request: RuntimeV2CreateJobRequest): RuntimeJobView {
         v2Requests += request
+        requests += FakeSubmission(
+            request.idempotencyKey, request.execution.model,
+            request.input.objects.firstOrNull { it.name == "prompt" }?.let { ref ->
+                uploads.values.firstOrNull { it.objectId == ref.objectId }?.content?.toByteArray()?.toString(Charsets.UTF_8)
+            }.orEmpty(),
+            request.output.resultSchema, request.repositorySnapshot, request.environmentKeys,
+            request.input.objects.filter { it.name != "prompt" },
+        )
         rejectNonPortableSchema(request.output.resultSchema)
         if (rejectFirstJobForInput && !inputRejected) {
             inputRejected = true
@@ -392,20 +401,29 @@ class FakeRuntime : AgentRuntimeClient {
     override fun getV2Job(jobId: String) = jobs.getValue(jobId)
     override fun getV2Result(jobId: String) = RuntimeV2JobResult(
         jobId, results[jobId] ?: com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("antwoord", "gereed"),
-        v2ResultArtifacts[jobId].orEmpty(), RuntimeUsageSummary(1, "MOCK"), Instant.now(),
+        v2ResultArtifacts[jobId] ?: resultArtifacts[jobId].orEmpty().map { artifact ->
+            val downloadUrl = "/v2/jobs/$jobId/objects/${artifact.name}/content"
+            artifactBytes[downloadUrl] = artifact.bytes
+            RuntimeV2ArtifactView(
+                artifact.name, artifact.name, artifact.name, artifact.mimeType, artifact.bytes.size.toLong(),
+                java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(artifact.bytes)),
+                "READY", Instant.now(), Instant.now(), downloadUrl,
+            )
+        },
+        RuntimeUsageSummary(1, "MOCK"), Instant.now(),
     )
     override fun getV2Attempts(jobId: String) = attempts[jobId].orEmpty()
     override fun getV2Events(jobId: String, afterSequence: Long, limit: Int) = RuntimeEventPage(emptyList(), null, jobs.getValue(jobId).status !in setOf("SUCCEEDED", "FAILED", "CANCELLED"))
-    override fun cancelV2Job(jobId: String): RuntimeJobView = cancelJob(jobId)
+    override fun cancelV2Job(jobId: String): RuntimeJobView = jobs.getValue(jobId).copy(status = "CANCELLED", phase = "CANCELLED").also { jobs[jobId] = it }
     override fun deleteV2Content(jobId: String) = Unit
     override fun listV2EnvironmentKeys(projectPrefix: String) = environmentKeys.filter { it.projectPrefix == projectPrefix }
     override fun listV2ExecutionOptions(taskType: String) = emptyList<RuntimeExecutionOption>()
 
     fun onlyJob() = jobs.values.single()
-    fun distinctIdempotencyKeys() = (requests.map { it.idempotencyKey } + v2Requests.map { it.idempotencyKey }).distinct()
+    fun distinctIdempotencyKeys() = v2Requests.map { it.idempotencyKey }.distinct()
     fun jobCount() = jobs.size
     fun uploadedText() = uploads.values.flatMap { it.content }.toByteArray().toString(Charsets.UTF_8)
-    fun reset() { requests.clear(); v2Requests.clear(); jobs.clear(); environmentKeys.clear(); models.clear(); results.clear(); resultArtifacts.clear(); artifactBytes.clear(); v2ResultArtifacts.clear(); attempts.clear(); uploads.clear(); loseFirstCreateResponse = false; loseFirstPatchResponse = false; rejectFirstJobForInput = false; artifactCopyFailuresRemaining = 0; createdUploadCount = 0; lost = false; patchLost = false; inputRejected = false }
+    fun reset() { requests.clear(); v2Requests.clear(); jobs.clear(); environmentKeys.clear(); results.clear(); resultArtifacts.clear(); artifactBytes.clear(); v2ResultArtifacts.clear(); attempts.clear(); uploads.clear(); loseFirstCreateResponse = false; loseFirstPatchResponse = false; rejectFirstJobForInput = false; artifactCopyFailuresRemaining = 0; createdUploadCount = 0; lost = false; patchLost = false; inputRejected = false }
     private fun upload(url: String) = uploads.getValue(url.substringAfterLast('/'))
 
     // Spiegelt JsonResultValidator in de Agent Runtime: schema's buiten het portable profiel worden daar

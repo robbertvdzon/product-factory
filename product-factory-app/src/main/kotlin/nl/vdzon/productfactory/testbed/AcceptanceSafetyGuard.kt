@@ -24,7 +24,6 @@ class AcceptanceSafetyGuard(
             check(environment.getProperty("PF_DEBUG_TOKEN").isNullOrBlank()) { "Acceptatie weigert een productiedebugtoken." }
         }
         requireValue("PF_SCHEDULES_ENABLED", "false")
-        requireValue("PF_AGENT_RUNTIME_API_VERSION", "v2")
         requireValue("PF_AI_VENDOR_ID", "mock")
         requireValue("PF_AI_MODEL", "mock")
         requireValue("PF_AI_EXECUTION_MODE", "MOCK")
@@ -57,7 +56,6 @@ class AcceptanceSafetyGuard(
             "PF_ENVIRONMENT" to "",
             "PF_AUTH_REQUIRED" to "",
             "PF_SCHEDULES_ENABLED" to "false",
-            "PF_AGENT_RUNTIME_API_VERSION" to "",
             "PF_AI_VENDOR_ID" to "",
             "PF_AI_MODEL" to "",
             "PF_AI_EXECUTION_MODE" to "",

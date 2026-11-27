@@ -19,7 +19,6 @@ class RuntimeSettingsTest {
         "PF_PUBLIC_BACKEND_URL" to "https://product-factory-api.example.invalid",
         "PF_AGENT_RUNTIME_URL" to agentRuntimeUrl,
         "PF_AGENT_RUNTIME_TOKEN" to "consumer-token",
-        "PF_AGENT_RUNTIME_API_VERSION" to "v1",
         "PF_AI_VENDOR_ID" to "openai",
         "PF_AI_MODEL" to "gpt-5.6-sol",
         "PF_AI_EXECUTION_MODE" to "SUBSCRIPTION",

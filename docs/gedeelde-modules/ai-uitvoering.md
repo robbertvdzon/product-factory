@@ -6,9 +6,12 @@ Product Factory beheert de domeincorrelatie, configuratie, hervatting en publica
 Agent Runtime voert ze uit. Product Factory roept geen modelprovider rechtstreeks aan en gebruikt
 voor alle zeven bestaande jobtypes Agent Runtime `/v2` met tenant `product-factory`.
 
-De tijdelijke configuratie `PF_AGENT_RUNTIME_API_VERSION=v1|v2` bestaat uitsluitend als
-release-rollback. Acceptatie draait op `v2`; productie wordt na het acceptatiebewijs omgezet. De
-v1-adapter en oude databasekolom blijven tijdens de expand/contract-fase leesbaar.
+Product Factory kent uitsluitend `/v2`; de v1-adapter en de omschakelvlag
+`PF_AGENT_RUNTIME_API_VERSION` zijn verwijderd. Kolom `pf_ai_runtime_outbox.api_version` blijft
+alleen als historisch kenmerk bestaan: nieuwe taken krijgen `v2`, en taken van vóór de migratie
+(`v1`) blijven leesbaar. Hun toenmalige Runtime-artifacts zijn niet duurzaam overgenomen en zijn
+daarom niet meer te downloaden. Migratie `V45` heeft eventuele nog openstaande v1-taken definitief
+afgesloten met `RUNTIME_V1_REMOVED`.
 
 ## Uitvoeringsselectie en jobtypes
 
@@ -127,8 +130,6 @@ bij Agent Runtime en haar workers.
 
 ## Operationele rollback
 
-Zolang de expandrelease actief is kan Product Factory via `PF_AGENT_RUNTIME_API_VERSION=v1` naar de
-oude adapter terug. De additieve kolommen en v2-jobs blijven staan; verwijder bij rollback geen
-uploads, jobs of artifacts. Na herstel gaat reconciliatie verder vanuit opgeslagen correlaties.
-De v1-adapter en flag worden pas in een afzonderlijke cleanuprelease verwijderd nadat productie
-aantoonbaar stabiel op v2 draait.
+Er is geen terugvalroute naar Runtime v1 meer. Een rollback zet het vorige image terug; verwijder
+daarbij geen uploads, jobs of artifacts. Na herstel gaat reconciliatie verder vanuit opgeslagen
+correlaties.

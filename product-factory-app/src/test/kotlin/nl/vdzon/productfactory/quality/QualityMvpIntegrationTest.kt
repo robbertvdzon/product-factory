@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import nl.vdzon.productfactory.ai.AiExecutionApplicationService
 import nl.vdzon.productfactory.ai.AiArtifactStore
-import nl.vdzon.productfactory.ai.RuntimeArtifactView
+import nl.vdzon.productfactory.ai.FakeArtifact
 import nl.vdzon.productfactory.ai.FakeRuntime
 import nl.vdzon.productfactory.api.design.*
 import nl.vdzon.productfactory.api.foundation.DeploymentRevisionResolver
@@ -1235,28 +1235,17 @@ class QualityMvpIntegrationTest @Autowired constructor(
             (extra.path("evidence").path("artifacts") as com.fasterxml.jackson.databind.node.ArrayNode).removeAll()
             (output.path("results") as com.fasterxml.jackson.databind.node.ArrayNode).add(extra)
         }
-        val artifactId = UUID.randomUUID().toString()
-        val bytes = "werkelijk bewaard bewijs".toByteArray()
-        val sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
         runtime.results[job.id] = output
-        runtime.resultArtifacts[job.id] = listOf(RuntimeArtifactView(artifactId, job.id, "evidence-01", "image/png", bytes.size.toLong(), sha, clock.instant()))
+        runtime.resultArtifacts[job.id] = listOf(FakeArtifact("evidence-01", "image/png", "werkelijk bewaard bewijs".toByteArray()))
         runtime.jobs[job.id] = job.copy(status = "SUCCEEDED", phase = "COMPLETED", progressPercent = 100)
         ai.reconcileActive()
         quality.runProcessSession(productId)
         val item = qualityQueries.findQualityWorkItems(productId).single()
         val sessionId = item.claimedBySessionId!!
         val taskId = qualityQueries.getProcessSession(sessionId).aiTaskIds.single()
-        // Construct durable v2 evidence while keeping the source result and its local URI untouched.
-        val storageKey = "quality-repair-test/$artifactId"
-        repairStorageKeys += storageKey
-        artifactStore.append(storageKey).use { it.write(bytes) }
-        artifactStore.verifyAndPromote(storageKey, bytes.size.toLong(), sha)
-        jdbc.update(
-            """INSERT INTO pf_ai_artifact(id,task_id,runtime_job_id,runtime_object_id,logical_name,filename,mime_type,size_bytes,sha256,storage_key,artifact_status,created_at,ready_at)
-               VALUES (?,?,?,?,'evidence-01','evidence-01','image/png',?,?,?,'READY',?,?)""",
-            artifactId, taskId.value, job.id, UUID.randomUUID().toString(), bytes.size, sha, storageKey, clock.instant(), clock.instant(),
-        )
-        jdbc.update("UPDATE pf_ai_runtime_outbox SET api_version='v2' WHERE task_id=?", taskId.value)
+        // De reconciliatie heeft het bewijs duurzaam overgenomen; het bronresultaat en zijn lokale URI blijven ongemoeid.
+        val artifactId = jdbc.queryForObject("SELECT id FROM pf_ai_artifact WHERE task_id=? AND logical_name='evidence-01'", String::class.java, taskId.value)!!
+        repairStorageKeys += jdbc.queryForObject("SELECT storage_key FROM pf_ai_artifact WHERE id=?", String::class.java, artifactId)!!
         val response = jdbc.queryForObject("SELECT response_json FROM pf_ai_task_result WHERE task_id=?", String::class.java, taskId.value)!!
         val manifest = jdbc.queryForObject("SELECT artifacts_json FROM pf_ai_task_result WHERE task_id=?", String::class.java, taskId.value)!!
         val context = jdbc.queryForObject("SELECT frozen_context_json FROM pf_quality_process_session WHERE id=?", String::class.java, sessionId.value)!!
@@ -1346,6 +1335,7 @@ class QualityMvpIntegrationTest @Autowired constructor(
     @TestConfiguration
     class Fakes {
         @Bean @Primary fun fakeRuntime() = FakeRuntime()
+        @Bean @Primary fun fixtureSchemaValidator() = nl.vdzon.productfactory.ai.domainFixtureSchemaValidator()
         @Bean @Primary fun qualityClock() = MutableQualityClock()
         @Bean @Primary fun fakeGit() = FakeGitRevisionResolver()
         @Bean @Primary fun fakeDeploymentRevision() = FakeDeploymentRevisionResolver()

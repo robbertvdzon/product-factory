@@ -12,6 +12,8 @@ data:
   PF_AI_VENDOR_ID: mock
   PF_AI_MODEL: mock
   PF_AI_EXECUTION_MODE: MOCK
+  # Niet meer gelezen sinds Product Factory alleen Runtime v2 kent. Blijft staan totdat het image
+  # zonder v1-pad overal draait: het vorige image valt zonder deze waarde terug op v1.
   PF_AGENT_RUNTIME_API_VERSION: v2
   PF_SOFTWARE_FACTORY_MODE: MOCKED
   PF_SOFTWARE_FACTORY_HOTFIX_ENABLED: 'false'

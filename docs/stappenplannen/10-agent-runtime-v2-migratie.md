@@ -1,9 +1,10 @@
 # Stap 10 — Product Factory naar Agent Runtime v2
 
 Implementatiestatus: uitgevoerd en op acceptatie en productie geverifieerd op 2026-09-09. Alle
-Product Factory-AI-uitvoering gebruikt Runtime v2; de bewust tijdelijke compatibiliteitsvelden en
-v1-ondersteuning aan Runtime-zijde blijven volgens het expand/contract-plan beschikbaar voor andere
-consumers en een latere cleanuprelease.
+Product Factory-AI-uitvoering gebruikt Runtime v2. De cleanuprelease van 2026-11-27 heeft de
+v1-client, de vlag `PF_AGENT_RUNTIME_API_VERSION` en de v1-dispatch verwijderd; de onderstaande
+tekst over die tijdelijke rollback is migratiehistorie. De oude `provider`-kolommen worden nog
+compatibel meegeschreven en zijn een latere schemaopruiming.
 
 ## Doel
 

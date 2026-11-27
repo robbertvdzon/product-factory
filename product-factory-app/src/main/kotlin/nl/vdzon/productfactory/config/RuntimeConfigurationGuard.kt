@@ -10,7 +10,6 @@ enum class RuntimeEnvironment { LOCAL, ACCEPTANCE, PRODUCTION }
 data class RuntimeSettings(
     val environment: RuntimeEnvironment,
     val authRequired: Boolean,
-    val agentRuntimeApiVersion: String,
 ) {
     companion object {
         /**
@@ -42,8 +41,6 @@ data class RuntimeSettings(
             }.getOrElse { throw IllegalStateException("PF_ENVIRONMENT moet local, acceptance of production zijn.") }
             val authRequired = values["PF_AUTH_REQUIRED"].orEmpty().ifBlank { "false" }.toBooleanStrictOrNull()
                 ?: throw IllegalStateException("PF_AUTH_REQUIRED moet true of false zijn.")
-            val agentRuntimeApiVersion = values["PF_AGENT_RUNTIME_API_VERSION"].orEmpty().ifBlank { "v1" }
-            check(agentRuntimeApiVersion in setOf("v1", "v2")) { "PF_AGENT_RUNTIME_API_VERSION moet v1 of v2 zijn." }
             val hotfixEnabled = values["PF_SOFTWARE_FACTORY_HOTFIX_ENABLED"].orEmpty().ifBlank { "false" }.toBooleanStrictOrNull()
                 ?: throw IllegalStateException("PF_SOFTWARE_FACTORY_HOTFIX_ENABLED moet true of false zijn.")
 
@@ -87,12 +84,11 @@ data class RuntimeSettings(
                     "Acceptatie mag alleen de Agent Runtime-acceptatieomgeving gebruiken."
                 }
                 check(!values["PF_AGENT_RUNTIME_TOKEN"].isNullOrBlank()) { "Acceptatie vereist een gescopete Runtime-consumentcredential." }
-                check(agentRuntimeApiVersion == "v2") { "Acceptatie vereist Agent Runtime v2." }
                 check(values["PF_AI_VENDOR_ID"] == "mock" && values["PF_AI_MODEL"] == "mock" && values["PF_AI_EXECUTION_MODE"] == "MOCK") {
                     "Acceptatie vereist exact mock/mock/MOCK."
                 }
             }
-            return RuntimeSettings(environment, authRequired, agentRuntimeApiVersion)
+            return RuntimeSettings(environment, authRequired)
         }
 
         private fun emailSet(raw: String): Set<String> = raw.split(',', ';')
@@ -126,7 +122,6 @@ class RuntimeConfigurationGuard(
         "PF_AGENT_RUNTIME_URL",
         "PF_AGENT_RUNTIME_TOKEN",
         "PF_AGENT_RUNTIME_TEST_CONTROL_TOKEN",
-        "PF_AGENT_RUNTIME_API_VERSION",
         "PF_AI_VENDOR_ID",
         "PF_AI_MODEL",
         "PF_AI_EXECUTION_MODE",

@@ -39,7 +39,7 @@ Git-hosts. Interne calls naar Testbed en de eigen Product Factory-services blijv
 
 Bij het opstarten geldt een fail-closed controle. Met `environment = ACCEPTANCE`:
 
-- moeten alle `AiJobConfiguration`s exact `mock/mock/MOCK` en `PF_AGENT_RUNTIME_API_VERSION=v2` gebruiken;
+- moeten alle `AiJobConfiguration`s exact `mock/mock/MOCK` gebruiken;
 - moet `PF_AGENT_RUNTIME_URL` exact naar Agent Runtime-acceptatie wijzen;
 - mag de Runtime-credential geen worker-, admin- of productiecredential zijn;
 - moet `PF_SOFTWARE_FACTORY_MODE=MOCKED` uitsluitend `MockSoftwareFactory` selecteren en mogen de

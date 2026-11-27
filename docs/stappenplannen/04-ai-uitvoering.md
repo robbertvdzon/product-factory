@@ -18,10 +18,8 @@ De oorspronkelijke v1-transportkeuzes uit stap 4 zijn door
 - acceptatie gebruikt uitsluitend `mock/mock/MOCK` via een afzonderlijk test-control-token;
 - productie gebruikt standaard `openai/gpt-5.6-sol/SUBSCRIPTION` en bevat geen providercredential.
 
-Tijdens de gecontroleerde omschakeling blijft een v1-adapter achter
-`PF_AGENT_RUNTIME_API_VERSION=v1|v2` beschikbaar als rollback. Deze compatibiliteit is geen actueel
-ontwerpcontract en wordt pas na bewezen productiestabiliteit in een afzonderlijke cleanuprelease
-verwijderd.
+De tijdelijke v1-adapter en de vlag `PF_AGENT_RUNTIME_API_VERSION` uit de omschakelperiode zijn op
+2026-11-27 in de cleanuprelease verwijderd; Product Factory kent alleen nog Runtime v2.
 
 ## Blijvende acceptatiecriteria
 

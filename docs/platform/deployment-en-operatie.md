@@ -125,12 +125,10 @@ Containers hebben realistische CPU- en geheugenrequests en begrensde limieten. D
 ondersteunt graceful shutdown en krijgt voldoende termination grace time om lopende HTTP-requests
 af te ronden. Een rollout start pas nieuw verkeer naar een pod nadat readiness groen is.
 
-Voor de Agent Runtime-v2-omschakeling rolt acceptatie eerst met
-`PF_AGENT_RUNTIME_API_VERSION=v2` en `mock/mock/MOCK`. Productie blijft één release op de v1-
-rollbackflag, schakelt na het acceptatiebewijs naar `v2` met
-`openai/gpt-5.6-sol/SUBSCRIPTION`, en gebruikt exact dezelfde immutable images. Rollback zet alleen
-de flag of het vorige image terug; additieve databasevelden, v2-jobs en artifacts worden niet
-verwijderd.
+Alle omgevingen gebruiken uitsluitend Agent Runtime v2: acceptatie met `mock/mock/MOCK`, productie
+met `openai/gpt-5.6-sol/SUBSCRIPTION`, op exact dezelfde immutable images. Er is geen
+versievlag meer; rollback zet het vorige image terug en verwijdert geen databasevelden, v2-jobs of
+artifacts.
 
 De PostgreSQL-workload gebruikt bij een enkel `ReadWriteOnce`-volume een strategie die voorkomt dat
 twee pods gelijktijdig dezelfde data openen.

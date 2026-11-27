@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import nl.vdzon.productfactory.ai.AiExecutionApplicationService
 import nl.vdzon.productfactory.ai.FakeRuntime
-import nl.vdzon.productfactory.ai.RuntimeArtifactView
+import nl.vdzon.productfactory.ai.FakeArtifact
 import nl.vdzon.productfactory.api.design.*
 import nl.vdzon.productfactory.api.advisor.*
 import nl.vdzon.productfactory.api.product.*
@@ -511,7 +511,7 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
         runtime.resultArtifacts[job.id] = result.path("epic").path("uxArtifactChanges")
             .mapNotNull { it.path("outputArtifactName").takeIf(JsonNode::isTextual)?.asText() }
             .mapIndexed { index, name ->
-                RuntimeArtifactView("ux-$index", job.id, name, "image/png", 128, (index + 1).toString().take(1).repeat(64), java.time.Instant.now())
+                FakeArtifact(name, "image/png", "ux-$index".toByteArray())
             }
         runtime.jobs[job.id] = job.copy(status = "SUCCEEDED", phase = "COMPLETED", progressPercent = 100)
         jdbc.update("UPDATE pf_ai_task SET status='SUCCEEDED' WHERE id=?", taskId.value)
@@ -831,11 +831,11 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
                     }
                 }
                 addObject().apply {
-                    put("operation", "ADD"); putNull("existingArtifactName"); put("outputArtifactName", "ux-detail-desktop.png")
+                    put("operation", "ADD"); putNull("existingArtifactName"); put("outputArtifactName", "ux-05")
                     put("screenKey", "detail"); put("reason", "Het nieuwe detailsscherm maakt de aanvullende route compleet.")
                 }
                 addObject().apply {
-                    put("operation", "ADD"); putNull("existingArtifactName"); put("outputArtifactName", "ux-detail-mobile.png")
+                    put("operation", "ADD"); putNull("existingArtifactName"); put("outputArtifactName", "ux-06")
                     put("screenKey", "detail"); put("reason", "De mobiele variant maakt het nieuwe detailsscherm responsive compleet.")
                 }
             }
@@ -851,8 +851,8 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
                 addObject().apply {
                     put("screenKey", "detail"); put("state", "DETAIL"); put("purpose", "Toon het gekozen bewijs met een duidelijke terugroute.")
                     putArray("artifacts").apply {
-                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-detail-desktop.png")
-                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-detail-mobile.png")
+                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-05")
+                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-06")
                     }
                 }
             }
@@ -862,8 +862,8 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
 
         val result = queries.getEpic(current.id)
         assertThat(result.uxArtifacts.map { it.name }).containsExactly(
-            "ux-main-desktop.png", "ux-main-mobile.png", "ux-empty-desktop.png", "ux-empty-mobile.png",
-            "ux-detail-desktop.png", "ux-detail-mobile.png",
+            "ux-01", "ux-02", "ux-03", "ux-04",
+            "ux-05", "ux-06",
         )
         assertThat(result.uxScreens.map { it.screenKey }).containsExactly("start", "empty", "detail")
     }
@@ -1099,7 +1099,7 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
             .filter { it.path("operation").asText() in setOf("ADD", "REPLACE") }
             .mapNotNull { it.path("outputArtifactName").takeIf(JsonNode::isTextual)?.asText() }
             .mapIndexed { index, name ->
-                RuntimeArtifactView("ux-$index", job.id, name, "image/png", 128, (index + 1).toString().take(1).repeat(64), java.time.Instant.now())
+                FakeArtifact(name, "image/png", "ux-$index".toByteArray())
             }
         runtime.jobs[job.id] = job.copy(status = "SUCCEEDED", phase = "COMPLETED", progressPercent = 100)
         ai.reconcileActive()
@@ -1116,14 +1116,14 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
             put("visibleBehaviorChange", true)
             put("uxDesign", "Eén scanbaar voortgangsblok met titel, samenvatting, status en bewijslink.")
             putArray("uxArtifactChanges").apply {
-                addUxArtifact("ux-main-desktop.png", "start")
-                addUxArtifact("ux-main-mobile.png", "start")
-                addUxArtifact("ux-empty-desktop.png", "empty")
-                addUxArtifact("ux-empty-mobile.png", "empty")
+                addUxArtifact("ux-01", "start")
+                addUxArtifact("ux-02", "start")
+                addUxArtifact("ux-03", "empty")
+                addUxArtifact("ux-04", "empty")
             }
             putArray("uxScreens").apply {
-                addUxScreen("start", "INITIAL", "Toon de actuele verbetering als ingang van de hoofdroute.", "ux-main-desktop.png", "ux-main-mobile.png")
-                addUxScreen("empty", "EMPTY", "Leg begrijpelijk uit dat er nog geen bewijs beschikbaar is.", "ux-empty-desktop.png", "ux-empty-mobile.png")
+                addUxScreen("start", "INITIAL", "Toon de actuele verbetering als ingang van de hoofdroute.", "ux-01", "ux-02")
+                addUxScreen("empty", "EMPTY", "Leg begrijpelijk uit dat er nog geen bewijs beschikbaar is.", "ux-03", "ux-04")
             }
             putArray("acceptanceCriteria").add("De Stakeholder ziet de actuele verbetering en status op het productoverzicht.").add("De bewijslink opent de opgeslagen bron zonder technische databasekennis.")
             put("slicabilityRationale", "De verbetering heeft één gebruikersdoel en kan langs overzicht, detail en bewijs in zelfstandige slices worden geleverd.")
@@ -1216,6 +1216,7 @@ class ProductDesignMvpIntegrationTest @Autowired constructor(
     @TestConfiguration
     class Fakes {
         @Bean @Primary fun fakeRuntime(): FakeRuntime = FakeRuntime()
+        @Bean @Primary fun fixtureSchemaValidator() = nl.vdzon.productfactory.ai.domainFixtureSchemaValidator()
         @Bean @Primary fun fakeGit(): PublicGitRevisionResolver = object : PublicGitRevisionResolver {
             override fun resolveHead(publicGitUrl: String) = "a".repeat(40)
         }

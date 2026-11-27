@@ -435,6 +435,7 @@ class ProductAdvisorIntegrationTest(
         @Bean
         @Primary
         fun fakeRuntime(): FakeRuntime = FakeRuntime()
+        @Bean @Primary fun fixtureSchemaValidator() = nl.vdzon.productfactory.ai.domainFixtureSchemaValidator()
     }
 
     companion object { private val SYSTEM = ActorReference(ActorType.SYSTEM, "advisor-test") }

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
 import nl.vdzon.productfactory.ai.AiExecutionApplicationService
 import nl.vdzon.productfactory.ai.FakeRuntime
-import nl.vdzon.productfactory.ai.RuntimeArtifactView
+import nl.vdzon.productfactory.ai.FakeArtifact
 import nl.vdzon.productfactory.api.design.*
 import nl.vdzon.productfactory.api.dispatcher.*
 import nl.vdzon.productfactory.api.foundation.DeploymentRevisionResolver
@@ -137,7 +137,7 @@ class MvpHappyFlowIntegrationTest @Autowired constructor(
             runtime.resultArtifacts[job.id] = result.path("epic").path("uxArtifactChanges")
                 .mapNotNull { it.path("outputArtifactName").takeIf(JsonNode::isTextual)?.asText() }
                 .mapIndexed { index, name ->
-                    RuntimeArtifactView("ux-$index", job.id, name, "image/png", 128, (index + 1).toString().take(1).repeat(64), java.time.Instant.now())
+                    FakeArtifact(name, "image/png", "ux-$index".toByteArray())
                 }
         }
         runtime.jobs[job.id] = job.copy(status = "SUCCEEDED", phase = "COMPLETED", progressPercent = 100)
@@ -156,8 +156,8 @@ class MvpHappyFlowIntegrationTest @Autowired constructor(
             put("uxDesign", "Een rustige overzichtskaart met duidelijke status, actie en toegankelijke focusvolgorde.")
             putArray("uxArtifactChanges").apply {
                 listOf(
-                    "ux-main-desktop.png" to "start", "ux-main-mobile.png" to "start",
-                    "ux-empty-desktop.png" to "empty", "ux-empty-mobile.png" to "empty",
+                    "ux-01" to "start", "ux-02" to "start",
+                    "ux-03" to "empty", "ux-04" to "empty",
                 ).forEach { (name, screenKey) ->
                     addObject().apply {
                         put("operation", "ADD"); putNull("existingArtifactName"); put("outputArtifactName", name)
@@ -169,15 +169,15 @@ class MvpHappyFlowIntegrationTest @Autowired constructor(
                 addObject().apply {
                     put("screenKey", "start"); put("state", "INITIAL"); put("purpose", "Toon het afsprakenoverzicht als ingang van de route.")
                     putArray("artifacts").apply {
-                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-main-desktop.png")
-                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-main-mobile.png")
+                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-01")
+                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-02")
                     }
                 }
                 addObject().apply {
                     put("screenKey", "empty"); put("state", "EMPTY"); put("purpose", "Toon begrijpelijk dat er geen afspraak beschikbaar is.")
                     putArray("artifacts").apply {
-                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-empty-desktop.png")
-                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-empty-mobile.png")
+                        addObject().put("viewport", "DESKTOP").put("artifactName", "ux-03")
+                        addObject().put("viewport", "MOBILE").put("artifactName", "ux-04")
                     }
                 }
             }
@@ -215,7 +215,7 @@ class MvpHappyFlowIntegrationTest @Autowired constructor(
             put("content", "Bouw de complete overzichtsroute met afspraakstatus, eerstvolgende actie, toegankelijke bediening en zichtbare laad-, lege en fouttoestand.")
             putArray("acceptanceCriteria").add(CRITERION)
             put("uxDesign", "Rustige kaart, duidelijke koppen en logische toetsenbordfocus.")
-            putArray("uxArtifactNames").add("ux-main-desktop.png")
+            putArray("uxArtifactNames").add("ux-01")
             putArray("dependencies")
             putArray("coveredAcceptanceCriteriaIndexes").add(0)
             put("priorityReason", "Dit is de kleinste complete gebruikerswaarde.")
@@ -249,6 +249,7 @@ class MvpHappyFlowIntegrationTest @Autowired constructor(
     @TestConfiguration
     class Fakes {
         @Bean @Primary fun runtime() = FakeRuntime()
+        @Bean @Primary fun fixtureSchemaValidator() = nl.vdzon.productfactory.ai.domainFixtureSchemaValidator()
         @Bean @Primary fun git(): PublicGitRevisionResolver = object : PublicGitRevisionResolver { override fun resolveHead(publicGitUrl: String) = SHA }
         @Bean @Primary fun revision(): DeploymentRevisionResolver = object : DeploymentRevisionResolver {
             override fun resolve(baseUrl: String, revisionEndpoint: String, revisionJsonPath: String) = SHA

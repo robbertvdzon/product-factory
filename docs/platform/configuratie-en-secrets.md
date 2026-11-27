@@ -36,7 +36,6 @@ stoppen startup zonder waarden te loggen.
 | `PF_AGENT_RUNTIME_URL` | nee | ja vanaf stap 4 | HTTPS-basis-URL van de Agent Runtime voor deze omgeving |
 | `PF_AGENT_RUNTIME_TOKEN` | ja | ja vanaf stap 4 | gescopete Product Factory-consumentcredential; nooit een worker- of admincredential |
 | `PF_AGENT_RUNTIME_TEST_CONTROL_TOKEN` | ja | nee | alleen integratie/acceptatie voor gescopete Runtime-mockfixtures; nooit in productie |
-| `PF_AGENT_RUNTIME_API_VERSION` | nee | tijdelijk ja | gecontroleerde `v1|v2`-omschakeling; acceptatie en na promotie productie gebruiken `v2` |
 | `PF_AI_VENDOR_ID` | nee | ja | expliciete standaardvendor; productie `openai`, acceptatie `mock` |
 | `PF_AI_MODEL` | nee | ja | expliciet model; productie `gpt-5.6-sol`, acceptatie `mock` |
 | `PF_AI_EXECUTION_MODE` | nee | ja | `SUBSCRIPTION`, `API` of `MOCK`; productie weigert `MOCK` |

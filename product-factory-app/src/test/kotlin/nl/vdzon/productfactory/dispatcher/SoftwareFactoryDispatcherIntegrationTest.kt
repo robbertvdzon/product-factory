@@ -3,7 +3,7 @@ package nl.vdzon.productfactory.dispatcher
 import nl.vdzon.productfactory.ai.AiExecutionApplicationService
 import nl.vdzon.productfactory.ai.AiExecutionRuntimeIntegrationTest
 import nl.vdzon.productfactory.ai.FakeRuntime
-import nl.vdzon.productfactory.ai.RuntimeArtifactView
+import nl.vdzon.productfactory.ai.FakeArtifact
 import nl.vdzon.productfactory.api.ai.*
 import nl.vdzon.productfactory.api.dispatcher.*
 import nl.vdzon.productfactory.api.planning.*
@@ -138,7 +138,7 @@ class SoftwareFactoryDispatcherIntegrationTest @Autowired constructor(
         assertThat(attempts.single().externalStoryId).startsWith("SF-")
         assertThat(mock.find(productId.value, "OPEN")).hasSize(1)
         val attachment = mock.attachments(attempts.single().externalStoryId!!).single()
-        assertThat(attachment.fileName).isEqualTo("zoekscherm.png")
+        assertThat(attachment.fileName).isEqualTo("zoekscherm")
         assertThat(Base64.getDecoder().decode(attachment.contentBase64)).isEqualTo("bewijs".toByteArray())
         assertThat(attachment.sha256).hasSize(64)
         assertThat(mock.description(attempts.single().externalStoryId!!))
@@ -285,11 +285,12 @@ class SoftwareFactoryDispatcherIntegrationTest @Autowired constructor(
         val taskId = aiCommands.requestAiTask(RequestAiTaskCommand(
             AiJobKey("PLANNING.SLICE_EPIC"), productId, "planning", null, "PLANNER_MVP", AiExecutionSelection("openai", "gpt-5.6-sol", AiExecutionMode.SUBSCRIPTION), 0,
             1, "Maak een UX-model.", """{"type":"object"}""", executionTimeout = Duration.ofMinutes(5), idempotencyKey = "ux-${productId.value}",
+            outputArtifacts = listOf(AiOutputArtifactDeclaration("zoekscherm", false, setOf("image/png"), 1024)),
         ))
         aiImpl.dispatchPending()
         val job = runtime.onlyJob()
         runtime.resultArtifacts[job.id] = listOf(
-            RuntimeArtifactView("ux-artifact", job.id, "zoekscherm.png", "image/png", 6, "0".repeat(64), Instant.now()),
+            FakeArtifact("zoekscherm", "image/png", "bewijs".toByteArray()),
         )
         runtime.jobs[job.id] = job.copy(status = "SUCCEEDED", phase = "COMPLETED", progressPercent = 100)
         aiImpl.reconcileActive()

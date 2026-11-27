@@ -20,20 +20,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.Instant
 
-data class RuntimeAttachmentRequest(val filename: String, val mimeType: String, val contentBase64: String)
 data class RuntimeRepositorySnapshot(val url: String, val commitSha: String)
-data class RuntimeCreateJobRequest(
-    val jobKind: String = "APPLICATION_WORK",
-    val idempotencyKey: String,
-    val provider: String,
-    val model: String,
-    val prompt: String,
-    val responseSchema: JsonNode?,
-    val repositorySnapshot: RuntimeRepositorySnapshot?,
-    val environmentKeys: List<String>,
-    val attachments: List<RuntimeAttachmentRequest>,
-    val executionTimeoutSeconds: Int,
-)
 data class RuntimeJobView(
     val id: String,
     val status: String,
@@ -46,26 +33,9 @@ data class RuntimeJobView(
     val createdAt: Instant,
     val updatedAt: Instant,
 )
-data class RuntimeArtifactView(
-    val id: String,
-    val jobId: String,
-    val filename: String,
-    val mimeType: String,
-    val sizeBytes: Long,
-    val sha256: String,
-    val createdAt: Instant,
-)
-data class RuntimeJobResult(val jobId: String, val result: JsonNode, val artifacts: List<RuntimeArtifactView>, val completedAt: Instant)
 data class RuntimeEnvironmentKey(
     val name: String,
     val projectPrefix: String,
-    val available: Boolean,
-    val matchingOnlineWorkers: Int,
-    val lastSeenAt: Instant,
-)
-data class RuntimeModelView(
-    val provider: String,
-    val model: String,
     val available: Boolean,
     val matchingOnlineWorkers: Int,
     val lastSeenAt: Instant,
@@ -175,30 +145,21 @@ class RuntimeCallException(
 ) : RuntimeException(safeMessage, cause)
 
 interface AgentRuntimeClient {
-    fun createJob(request: RuntimeCreateJobRequest): RuntimeJobView
-    fun getJob(jobId: String): RuntimeJobView
-    fun getResult(jobId: String): RuntimeJobResult
-    fun cancelJob(jobId: String): RuntimeJobView
-    fun listEnvironmentKeys(projectPrefix: String): List<RuntimeEnvironmentKey>
-    fun listModels(provider: String?): List<RuntimeModelView>
-    fun downloadArtifact(jobId: String, artifactId: String): ByteArray
-    fun copyV2Artifact(downloadUrl: String, offset: Long, expectedSize: Long, output: OutputStream): RuntimeArtifactCopyResult = unsupportedV2()
-    fun createUpload(request: RuntimeCreateUploadRequest): RuntimeUploadView = unsupportedV2()
-    fun getUploadOffset(uploadUrl: String): Long = unsupportedV2()
-    fun patchUpload(uploadUrl: String, offset: Long, content: ByteArray): Long = unsupportedV2()
-    fun completeUpload(uploadId: String): RuntimeObjectView = unsupportedV2()
-    fun deleteUpload(uploadId: String) = unsupportedV2<Unit>()
-    fun createV2Job(request: RuntimeV2CreateJobRequest): RuntimeJobView = unsupportedV2()
-    fun getV2Job(jobId: String): RuntimeJobView = unsupportedV2()
-    fun getV2Result(jobId: String): RuntimeV2JobResult = unsupportedV2()
-    fun getV2Attempts(jobId: String): List<RuntimeAttemptView> = unsupportedV2()
-    fun getV2Events(jobId: String, afterSequence: Long, limit: Int = 100): RuntimeEventPage = unsupportedV2()
-    fun cancelV2Job(jobId: String): RuntimeJobView = unsupportedV2()
-    fun deleteV2Content(jobId: String) = unsupportedV2<Unit>()
-    fun listV2EnvironmentKeys(projectPrefix: String): List<RuntimeEnvironmentKey> = unsupportedV2()
-    fun listV2ExecutionOptions(taskType: String): List<RuntimeExecutionOption> = unsupportedV2()
-
-    private fun <T> unsupportedV2(): T = throw RuntimeCallException("RUNTIME_V2_NOT_IMPLEMENTED", "Agent Runtime v2 is niet beschikbaar.")
+    fun copyV2Artifact(downloadUrl: String, offset: Long, expectedSize: Long, output: OutputStream): RuntimeArtifactCopyResult
+    fun createUpload(request: RuntimeCreateUploadRequest): RuntimeUploadView
+    fun getUploadOffset(uploadUrl: String): Long
+    fun patchUpload(uploadUrl: String, offset: Long, content: ByteArray): Long
+    fun completeUpload(uploadId: String): RuntimeObjectView
+    fun deleteUpload(uploadId: String)
+    fun createV2Job(request: RuntimeV2CreateJobRequest): RuntimeJobView
+    fun getV2Job(jobId: String): RuntimeJobView
+    fun getV2Result(jobId: String): RuntimeV2JobResult
+    fun getV2Attempts(jobId: String): List<RuntimeAttemptView>
+    fun getV2Events(jobId: String, afterSequence: Long, limit: Int = 100): RuntimeEventPage
+    fun cancelV2Job(jobId: String): RuntimeJobView
+    fun deleteV2Content(jobId: String)
+    fun listV2EnvironmentKeys(projectPrefix: String): List<RuntimeEnvironmentKey>
+    fun listV2ExecutionOptions(taskType: String): List<RuntimeExecutionOption>
 }
 
 @Component
@@ -221,43 +182,6 @@ class HttpAgentRuntimeClient(
         .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $token")
         .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
         .build()
-
-    override fun createJob(request: RuntimeCreateJobRequest) = call("RUNTIME_SUBMISSION_FAILED", true) {
-        client.post().uri("/v1/jobs").contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(RuntimeJobView::class.java)
-            ?: throw RuntimeCallException("RUNTIME_EMPTY_RESPONSE", "Agent Runtime gaf geen taak terug.", true)
-    }
-
-    override fun getJob(jobId: String) = call("RUNTIME_STATUS_FAILED") {
-        client.get().uri("/v1/jobs/{jobId}", jobId).retrieve().body(RuntimeJobView::class.java)
-            ?: throw RuntimeCallException("RUNTIME_EMPTY_RESPONSE", "Agent Runtime gaf geen status terug.")
-    }
-
-    override fun getResult(jobId: String) = call("RUNTIME_RESULT_FAILED") {
-        client.get().uri("/v1/jobs/{jobId}/result", jobId).retrieve().body(RuntimeJobResult::class.java)
-            ?: throw RuntimeCallException("RUNTIME_EMPTY_RESPONSE", "Agent Runtime gaf geen resultaat terug.")
-    }
-
-    override fun cancelJob(jobId: String) = call("RUNTIME_CANCEL_FAILED") {
-        client.post().uri("/v1/jobs/{jobId}/cancel", jobId).retrieve().body(RuntimeJobView::class.java)
-            ?: throw RuntimeCallException("RUNTIME_EMPTY_RESPONSE", "Agent Runtime gaf geen annuleringsstatus terug.")
-    }
-
-    override fun listEnvironmentKeys(projectPrefix: String): List<RuntimeEnvironmentKey> = call("RUNTIME_CATALOG_FAILED") {
-        val encoded = URLEncoder.encode(projectPrefix, StandardCharsets.UTF_8)
-        val body = client.get().uri(URI.create("/v1/environment-keys?project=$encoded")).retrieve().body(String::class.java) ?: "[]"
-        mapper.readerForListOf(RuntimeEnvironmentKey::class.java).readValue(body)
-    }
-
-    override fun listModels(provider: String?): List<RuntimeModelView> = call("RUNTIME_MODEL_CATALOG_FAILED") {
-        val query = provider?.let { "?provider=${URLEncoder.encode(it, StandardCharsets.UTF_8)}" }.orEmpty()
-        val body = client.get().uri(URI.create("/v1/models$query")).retrieve().body(String::class.java) ?: "[]"
-        mapper.readerForListOf(RuntimeModelView::class.java).readValue(body)
-    }
-
-    override fun downloadArtifact(jobId: String, artifactId: String): ByteArray = call("RUNTIME_ARTIFACT_FAILED") {
-        client.get().uri("/v1/jobs/{jobId}/artifacts/{artifactId}", jobId, artifactId).accept(MediaType.APPLICATION_OCTET_STREAM)
-            .retrieve().body(ByteArray::class.java) ?: byteArrayOf()
-    }
 
     override fun copyV2Artifact(downloadUrl: String, offset: Long, expectedSize: Long, output: OutputStream): RuntimeArtifactCopyResult =
         rawCall("RUNTIME_ARTIFACT_FAILED", true) {

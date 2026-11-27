@@ -33,27 +33,7 @@ class AgentRuntimeHttpContractTest {
     fun stop() = server.stop(0)
 
     @Test
-    fun `adapter volgt het complete actuele Runtime contract`() {
-        val created = client.createJob(RuntimeCreateJobRequest(
-            idempotencyKey = "pf-contract-1", provider = "MOCKED", model = "scenario",
-            prompt = "Volledige opdracht", responseSchema = jacksonObjectMapper().readTree("""{"type":"object"}"""),
-            repositorySnapshot = null, environmentKeys = listOf("HKH__URL"), attachments = emptyList(), executionTimeoutSeconds = 60,
-        ))
-        assertThat(created.id).isEqualTo("11111111-1111-1111-1111-111111111111")
-        assertThat(client.getJob(created.id).status).isEqualTo("SUCCEEDED")
-        assertThat(client.getResult(created.id).result.path("answer").asText()).isEqualTo("gereed")
-        assertThat(client.cancelJob(created.id).status).isEqualTo("CANCELLED")
-        val key = client.listEnvironmentKeys("HKH").single()
-        assertThat(key.name).isEqualTo("HKH__URL")
-        assertThat(key.available).isTrue()
-        assertThat(client.downloadArtifact(created.id, "22222222-2222-2222-2222-222222222222")).isEqualTo("bewijs".toByteArray())
-        assertThat(requests).allSatisfy { (_, auth) -> assertThat(auth).isEqualTo("Bearer scoped-product-factory-token") }
-        val submission = requests.single { it.first.startsWith("POST /v1/jobs ") }.first
-        assertThat(submission).contains("\"jobKind\":\"APPLICATION_WORK\"").contains("\"environmentKeys\":[\"HKH__URL\"]")
-    }
-
-    @Test
-    fun `v2 adapter uploadt ruwe bytes en volgt opaque URLs`() {
+    fun `adapter uploadt ruwe bytes en volgt opaque URLs`() {
         val prompt = "# Volledige opdracht".toByteArray()
         val upload = client.createUpload(RuntimeCreateUploadRequest("prompt.md", "text/markdown", prompt.size.toLong(), "a".repeat(64)))
         assertThat(client.getUploadOffset(upload.uploadUrl)).isZero()
@@ -77,6 +57,9 @@ class AgentRuntimeHttpContractTest {
         assertThat(client.listV2ExecutionOptions("STRUCTURED_GENERATION").single().execution.vendorId).isEqualTo("mock")
         assertThat(client.listV2EnvironmentKeys("HKH").single().name).isEqualTo("HKH__URL")
         assertThat(uploadBytes.toByteArray()).isEqualTo(prompt)
+        assertThat(client.cancelV2Job(job.id).status).isEqualTo("CANCELLED")
+        assertThat(requests).allSatisfy { (_, auth) -> assertThat(auth).isEqualTo("Bearer scoped-product-factory-token") }
+        assertThat(requests).noneMatch { (request, _) -> request.contains(" /v1/") }
         val submission = requests.single { it.first.startsWith("POST /v2/jobs ") }.first
         assertThat(submission).contains("\"objectId\"").doesNotContain("contentBase64").doesNotContain("# Volledige opdracht")
     }
@@ -102,12 +85,6 @@ class AgentRuntimeHttpContractTest {
             path.startsWith("/v2/jobs/") && path.endsWith("/cancel") -> respond(exchange, 200, job("CANCELLED"))
             path == "/v2/jobs" -> respond(exchange, 202, job("QUEUED"))
             path == "/v2/jobs/11111111-1111-1111-1111-111111111111" -> respond(exchange, 200, job("SUCCEEDED"))
-            path.endsWith("/artifacts/22222222-2222-2222-2222-222222222222") -> respond(exchange, 200, "bewijs", "application/octet-stream")
-            path == "/v1/environment-keys" -> respond(exchange, 200, """[{"name":"HKH__URL","projectPrefix":"HKH","available":true,"matchingOnlineWorkers":1,"lastSeenAt":"2026-08-26T12:00:00Z"}]""")
-            path.endsWith("/result") -> respond(exchange, 200, """{"jobId":"11111111-1111-1111-1111-111111111111","result":{"answer":"gereed"},"artifacts":[],"completedAt":"2026-08-26T12:00:00Z"}""")
-            path.endsWith("/cancel") -> respond(exchange, 200, job("CANCELLED"))
-            path == "/v1/jobs" -> respond(exchange, 202, job("QUEUED"))
-            path == "/v1/jobs/11111111-1111-1111-1111-111111111111" -> respond(exchange, 200, job("SUCCEEDED"))
             else -> respond(exchange, 404, """{"code":"NOT_FOUND","message":"Not found"}""")
         }
     }
